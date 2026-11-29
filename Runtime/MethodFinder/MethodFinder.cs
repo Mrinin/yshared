@@ -3,99 +3,217 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
-using Codice.CM.SEIDInfo;
-using UnityEditor;
 using UnityEngine;
+using UnityEditor.Build;
 
+
+#if UNITY_EDITOR
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+#endif
 
 namespace YShared.MethodFinder
 {
     public static class MethodFinder
     {
-        public static MethodInfo[] FindMethodsWithAttribute<Att>() where Att : Attribute
+        public static MemberInfo[] FindWithAttribute<Att>() where Att : Attribute
         {
-            if (YShared.YSharedConfigScriptableObject.Global.ForceCacheInEditor)
-            {
-                return Find<Att>();
-            }
-
-            #if UNITY_EDITOR
-            return FindAndRegisterInEditor<Att>();
-            #else
-            return Find<Att>();
-            #endif
+            return FindWithAttribute<Att, MemberInfo>();
         }
 
-        #if UNITY_EDITOR
+        public static TInfo[] FindWithAttribute<Att, TInfo>()
+            where Att : Attribute
+            where TInfo : MemberInfo
+        {
+            var cfg = YShared.YSharedConfigScriptableObject.Global;
+
+#if UNITY_EDITOR
+            if (!cfg.ForceCacheInEditor)
+            {
+                return FindAndRegisterInEditor<Att>().OfType<TInfo>().ToArray();
+            }
+#endif
+
+            return GetAttributeInfos<TInfo>(typeof(Att));
+        }
+
+        public static Type[] FindDerivedFrom<TBase>()
+        {
+            return FindDerivedFrom(typeof(TBase));
+        }
+
+        public static Type[] FindDerivedFrom(Type baseType)
+        {
+            if (baseType == null)
+            {
+                throw new ArgumentNullException(nameof(baseType));
+            }
+
+            var cfg = YShared.YSharedConfigScriptableObject.Global;
+
+#if UNITY_EDITOR
+            if (!cfg.ForceCacheInEditor)
+            {
+                return FindAndRegisterDerivedFromInEditor(baseType);
+            }
+#endif
+
+            return MethodCache.GetDerivedTypes().TryGetValue(baseType, out Type[] types)
+                ? types
+                : Array.Empty<Type>();
+        }
+
+#if UNITY_EDITOR
+        
         [UnityEditor.MenuItem("Tools/Yshared/Build Method Finder Cache")]
         public static void Build()
         {
             var cfg = YShared.YSharedConfigScriptableObject.Global;
-            List<string> DictionaryStringElements = new();
+            List<string> attributeEntries = new();
 
-            for (int i = 0; i < cfg.CacheMethodsWithAttributes.Count; i++)
+            foreach (string attributeName in cfg.CacheMethodsWithAttributes ?? new List<string>())
             {
-                string attr_str = cfg.CacheMethodsWithAttributes[i];
-                Type t =  Type.GetType(attr_str);
+                Type attributeType = GetConfiguredType(attributeName);
 
-                MethodInfo[] results = TypeCache.GetMethodsWithAttribute(t).ToArray();
+                MethodInfo[] methods = TypeCache.GetMethodsWithAttribute(attributeType).ToArray();
+                FieldInfo[] fields = TypeCache.GetFieldsWithAttribute(attributeType).ToArray();
+                PropertyInfo[] properties = GetPropertiesWithAttribute(attributeType);
+                Type[] types = TypeCache.GetTypesWithAttribute(attributeType).ToArray();
 
-                if (results.Length > 0)
+                string[] memberExpressions = MethodToCodeConvertor.ConvertToCode(methods)
+                    .Concat(MethodToCodeConvertor.ConvertToCode(fields))
+                    .Concat(MethodToCodeConvertor.ConvertToCode(properties))
+                    .Concat(MethodToCodeConvertor.ConvertToCode(types))
+                    .ToArray();
+
+                if (memberExpressions.Length > 0)
                 {
-                    StringBuilder method_string_array = new();
-
-                    method_string_array.Append($"{{ typeof({t.ToString()}), new MethodInfo [] {{");
-
-                    string[] string_methods = MethodToCodeConvertor.ConvertToCode(results);
-
-                    string combined = string.Join(", ", string_methods);
-                    method_string_array.Append(combined);
-                    method_string_array.Append($"}} }}");
-
-                    DictionaryStringElements.Add(method_string_array.ToString());
+                    string attributeExpression =
+                        MethodToCodeConvertor.ConvertToCode(new[] { attributeType })[0];
+                    attributeEntries.Add(
+                        $"{{ {attributeExpression}, new MemberInfo[] {{ {string.Join(", ", memberExpressions)} }} }}");
                 }
             }
 
-            string final_dictionary_string = string.Join(", \n", DictionaryStringElements);
+            List<string> derivedTypeEntries = new();
+            foreach (string baseTypeName in cfg.CacheTypesDerivedFrom ?? new List<string>())
+            {
+                Type baseType = GetConfiguredType(baseTypeName);
+                Type[] derivedTypes = TypeCache.GetTypesDerivedFrom(baseType).ToArray();
 
-            string final_string = MethodCacheTemplate.Template(final_dictionary_string);
+                if (derivedTypes.Length > 0)
+                {
+                    string baseTypeExpression =
+                        MethodToCodeConvertor.ConvertToCode(new[] { baseType })[0];
+                    string[] typeExpressions = MethodToCodeConvertor.ConvertToCode(derivedTypes);
+                    derivedTypeEntries.Add(
+                        $"{{ {baseTypeExpression}, new Type[] {{ {string.Join(", ", typeExpressions)} }} }}");
+                }
+            }
 
-            string path = Path.Combine(Application.dataPath, YSharedConfigScriptableObject.Global.GetGeneratedCacheScriptFileLocation());
+            string finalString = MethodCacheTemplate.Template(
+                string.Join(",\n", attributeEntries),
+                string.Join(",\n", derivedTypeEntries));
+
+            string path = Path.Combine(
+                Application.dataPath,
+                cfg.GetGeneratedCacheScriptFileLocation());
 
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-
-            File.WriteAllText(path, final_string);
+            File.WriteAllText(path, finalString);
         }
-    
-        private static MethodInfo[] FindAndRegisterInEditor<Att>() where Att : Attribute
+
+        private static MemberInfo[] FindAndRegisterInEditor<Att>() where Att : Attribute
         {
-            var result = UnityEditor.TypeCache
-                .GetMethodsWithAttribute<Att>()
+            MemberInfo[] results = TypeCache.GetMethodsWithAttribute<Att>()
+                .Cast<MemberInfo>()
+                .Concat(TypeCache.GetFieldsWithAttribute<Att>())
+                .Concat(GetPropertiesWithAttribute(typeof(Att)))
+                .Concat(TypeCache.GetTypesWithAttribute<Att>())
                 .ToArray();
 
-            string assemby_name = typeof(Att).AssemblyQualifiedName;
             var cfg = YShared.YSharedConfigScriptableObject.Global;
+            cfg.CacheMethodsWithAttributes ??= new List<string>();
 
-            if (result.Length > 0 && !cfg.CacheMethodsWithAttributes.Contains(assemby_name))
+            if (UpdateRegisteredTypes(
+                cfg.CacheMethodsWithAttributes,
+                typeof(Att),
+                results.Length > 0))
             {
-                cfg.CacheMethodsWithAttributes.Add(assemby_name);
-                EditorUtility.SetDirty(cfg);
-            }
-            if (result.Length == 0 && cfg.CacheMethodsWithAttributes.Contains(assemby_name))
-            {
-                cfg.CacheMethodsWithAttributes.Remove(assemby_name);
                 EditorUtility.SetDirty(cfg);
             }
 
-            return result.ToArray();
+            return results;
         }
-        #endif
 
+        private static Type[] FindAndRegisterDerivedFromInEditor(Type baseType)
+        {
+            Type[] results = TypeCache.GetTypesDerivedFrom(baseType).ToArray();
 
-        private static IMethodCache methodCache;
+            var cfg = YShared.YSharedConfigScriptableObject.Global;
+            cfg.CacheTypesDerivedFrom ??= new List<string>();
 
-        public static IMethodCache MethodCache
+            if (UpdateRegisteredTypes(cfg.CacheTypesDerivedFrom, baseType, results.Length > 0))
+            {
+                EditorUtility.SetDirty(cfg);
+            }
+
+            return results;
+        }
+
+        private static bool UpdateRegisteredTypes(
+            List<string> registeredTypes,
+            Type type,
+            bool shouldRegister)
+        {
+            string typeName = type.AssemblyQualifiedName;
+            bool containsType = registeredTypes.Contains(typeName);
+
+            if (shouldRegister && !containsType)
+            {
+                registeredTypes.Add(typeName);
+                return true;
+            }
+
+            if (!shouldRegister && containsType)
+            {
+                registeredTypes.Remove(typeName);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static PropertyInfo[] GetPropertiesWithAttribute(Type attributeType)
+        {
+            const BindingFlags flags = BindingFlags.Public
+                | BindingFlags.NonPublic
+                | BindingFlags.Static
+                | BindingFlags.Instance
+                | BindingFlags.DeclaredOnly;
+
+            return AppDomain.CurrentDomain.GetAssemblies()
+                .SelectMany(assembly => assembly.GetTypes())
+                .SelectMany(type => type.GetProperties(flags))
+                .Where(property => property.IsDefined(attributeType, true))
+                .ToArray();
+        }
+#endif
+
+        private static Type GetConfiguredType(string typeName)
+        {
+            Type type = Type.GetType(typeName);
+            if (type == null)
+            {
+                throw new TypeLoadException($"Could not load configured Method Finder type '{typeName}'.");
+            }
+
+            return type;
+        }
+
+        private static IYAttributeCache methodCache;
+
+        public static IYAttributeCache MethodCache
         {
             get
             {
@@ -106,30 +224,35 @@ namespace YShared.MethodFinder
                     );
 
                     if (type == null)
+                    {
                         throw new TypeLoadException("Generated MethodCache type could not be found.");
+                    }
 
-                    methodCache = (IMethodCache)Activator.CreateInstance(type);
+                    methodCache = (IYAttributeCache)Activator.CreateInstance(type);
                 }
 
                 return methodCache;
             }
         }
 
-        private static MethodInfo[] Find<Att>() where Att : Attribute
+        private static TInfo[] GetAttributeInfos<TInfo>(Type attributeType)
+            where TInfo : MemberInfo
         {
-            return MethodCache.Get().TryGetValue(typeof(Att), out MethodInfo[] methods)
-                ? methods
-                : Array.Empty<MethodInfo>();
+            return MethodCache.GetAttributes().TryGetValue(attributeType, out MemberInfo[] members)
+                ? members.OfType<TInfo>().ToArray()
+                : Array.Empty<TInfo>();
         }
-
-        private static MethodInfo[] Find(Type Att)
-        {
-            return MethodCache.Get().TryGetValue(Att, out MethodInfo[] methods)
-                ? methods
-                : Array.Empty<MethodInfo>();
-        }
-
-
     }
 
+    #if UNITY_EDITOR
+    public class MethodFinderPreprocessor : IPreprocessBuildWithReport
+    {
+        public int callbackOrder => -1000;
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            MethodFinder.Build();
+        }
+    }
+    #endif
 }

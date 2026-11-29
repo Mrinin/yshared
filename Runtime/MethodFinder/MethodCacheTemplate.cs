@@ -1,32 +1,39 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using UnityEngine;
 
 namespace YShared.MethodFinder 
 {
     public static class MethodCacheTemplate
     {
-        public static string Template(string replace)
+        public static string Template(string attributeEntries, string derivedTypeEntries)
         {
-            
             return $@"
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using UnityEngine;
 
 namespace YShared.MethodFinder
 {{
-    public class MethodCache: IMethodCache
+    public class MethodCache: IYAttributeCache
     {{
-        private static readonly Dictionary<Type, MethodInfo[]> METHODS = new()
+        private static readonly Dictionary<Type, MemberInfo[]> ATTRIBUTES = new()
         {{
-            {replace}
+            {attributeEntries}
         }};
-        public Dictionary<Type, MethodInfo[]> Get()
+        private static readonly Dictionary<Type, Type[]> DERIVED_TYPES = new()
         {{
-            return METHODS;
+            {derivedTypeEntries}
+        }};
+
+        public Dictionary<Type, MemberInfo[]> GetAttributes()
+        {{
+            return ATTRIBUTES;
+        }}
+
+        public Dictionary<Type, Type[]> GetDerivedTypes()
+        {{
+            return DERIVED_TYPES;
         }}
     }}
 }}
@@ -34,8 +41,9 @@ namespace YShared.MethodFinder
         }
     }
 
-    public interface IMethodCache
+    public interface IYAttributeCache
     {
-        public Dictionary<Type, MethodInfo[]> Get();
+        Dictionary<Type, MemberInfo[]> GetAttributes();
+        Dictionary<Type, Type[]> GetDerivedTypes();
     }
 }

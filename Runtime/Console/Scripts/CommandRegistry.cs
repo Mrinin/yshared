@@ -1,6 +1,3 @@
-#define USE_EDITOR_OPTIMIZED_COMMANDS
-#undef USE_EDITOR_OPTIMIZED_COMMANDS
-
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -38,11 +35,8 @@ namespace YShared.Console
             Root.Clear();
             Commands.Clear();
             parserRegistry.Clear();
-
-            MethodInfo[] info = MethodFinder.MethodFinder.FindMethodsWithAttribute<YCommandAttribute>();
             
-#if USE_EDITOR_OPTIMIZED_COMMANDS && UNITY_EDITOR
-            foreach (Type type in UnityEditor.TypeCache.GetTypesDerivedFrom(typeof(YCmdParser<>)))
+            foreach (Type type in MethodFinder.MethodFinder.FindDerivedFrom(typeof(YCmdParser<>)))
             {
                 Type current = type;
 
@@ -67,37 +61,8 @@ namespace YShared.Console
                     current = current.BaseType;
                 }
             }
-#else
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                foreach (Type type in assembly.GetTypes())
-                {
-                    Type current = type;
 
-                    while (current != null)
-                    {
-                        if (current.IsGenericType &&
-                            current.GetGenericTypeDefinition() == typeof(YCmdParser<>))
-                        {
-                            Type parsedType = current.GetGenericArguments()[0];
-
-                            //Debug.Log($"Registered {parsedType} -> {type}");
-
-                            if (parsedType == typeof(Enum))
-                            {
-                                EnumParserType = type;
-                            }
-
-                            parserRegistry[parsedType] = type;
-                            break;
-                        }
-
-                        current = current.BaseType;
-                    }
-                }
-            }
-#endif
-
+            MethodInfo[] info = MethodFinder.MethodFinder.FindWithAttribute<YCommandAttribute, MethodInfo>();
             foreach (MethodInfo method in info)
             {
                 var attribute = method.GetCustomAttribute<YCommandAttribute>();
@@ -108,87 +73,74 @@ namespace YShared.Console
                 RegisterCommand(CreateMethodCommand(method, attribute));
             }
 
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            PropertyInfo[] properties = MethodFinder.MethodFinder.FindWithAttribute<YCommandAttribute, PropertyInfo>();
+            FieldInfo[] members = MethodFinder.MethodFinder.FindWithAttribute<YCommandAttribute, FieldInfo>();
+
+            foreach (PropertyInfo pi in properties)
             {
-                foreach (Type type in GetTypesSafe(assembly))
+                var attribute = pi.GetCustomAttribute<YCommandAttribute>();
+
+                if (attribute == null)
+                    continue;
+
+                if (pi.GetMethod != null)
                 {
-                    foreach (PropertyInfo property in type.GetProperties(
-                        BindingFlags.Public |
-                        BindingFlags.NonPublic |
-                        BindingFlags.Instance |
-                        BindingFlags.Static |
-                        BindingFlags.DeclaredOnly))
+                    YCommandAttribute getterAttribute = new YCommandAttribute("get", attribute);
+                    Command getter = CreateMethodCommand(pi.GetMethod, getterAttribute);
+
+                    RegisterCommand(getter);
+                }
+
+                if (pi.SetMethod != null)
+                {
+                    YCommandAttribute setterAttribute = new YCommandAttribute("set", attribute);
+                    Command setter = CreateMethodCommand(pi.SetMethod, setterAttribute);
+
+                    RegisterCommand(setter);
+                }
+            }
+
+            foreach (FieldInfo mi in members)
+            {
+                var attribute = mi.GetCustomAttribute<YCommandAttribute>();
+
+                if (attribute == null)
+                    continue;
+
+                bool isToggle = mi.GetCustomAttribute<YToggleAttribute>() != null;
+
+                if (isToggle)
+                {
+                    if (!mi.IsInitOnly)
                     {
-                        var attribute = property.GetCustomAttribute<YCommandAttribute>();
+                        YCommandAttribute toggleAttribute = new YCommandAttribute("", attribute);
+                        YCommandAttribute setterToggleAttribute = new YCommandAttribute("", attribute);
 
-                        if (attribute == null)
-                            continue;
+                        Command toggle = CreateFieldCommand(mi, toggleAttribute, FieldValueCommandType.toggle);
+                        Command toggleSet = CreateFieldCommand(mi, setterToggleAttribute, FieldValueCommandType.toggleSet);
 
-                        if (property.GetMethod != null)
-                        {
-                            YCommandAttribute getterAttribute = new YCommandAttribute("get", attribute);
-                            Command getter = CreateMethodCommand(property.GetMethod, getterAttribute);
+                        toggleSet.HideInHelp = true;
 
-                            RegisterCommand(getter);
-                        }
-
-                        if (property.SetMethod != null)
-                        {
-                            YCommandAttribute setterAttribute = new YCommandAttribute("set", attribute);
-                            Command setter = CreateMethodCommand(property.SetMethod, setterAttribute);
-
-                            RegisterCommand(setter);
-                        }
-                    }
-
-                    foreach (FieldInfo field in type.GetFields(
-                        BindingFlags.Public |
-                        BindingFlags.NonPublic |
-                        BindingFlags.Instance |
-                        BindingFlags.Static |
-                        BindingFlags.DeclaredOnly))
-                    {
-                        var attribute = field.GetCustomAttribute<YCommandAttribute>();
-
-                        if (attribute == null)
-                            continue;
-
-                        bool isToggle = field.GetCustomAttribute<YToggleAttribute>() != null;
-
-                        if (isToggle)
-                        {
-                            if (!field.IsInitOnly)
-                            {
-                                YCommandAttribute toggleAttribute = new YCommandAttribute("", attribute);
-                                YCommandAttribute setterToggleAttribute = new YCommandAttribute("", attribute);
-
-                                Command toggle = CreateFieldCommand(field, toggleAttribute, FieldValueCommandType.toggle);
-                                Command toggleSet = CreateFieldCommand(field, setterToggleAttribute, FieldValueCommandType.toggleSet);
-
-                                toggleSet.HideInHelp = true;
-
-                                RegisterCommand(toggle);
-                                RegisterCommand(toggleSet);
-                            }
-                        }
-                        else
-                        {
-                            if (!field.IsInitOnly)
-                            {
-                                YCommandAttribute setterAttribute = new YCommandAttribute("set", attribute);
-                                RegisterCommand(CreateFieldCommand(field, setterAttribute, FieldValueCommandType.set));
-                            }
-                        }
-
-                        YCommandAttribute getterAttribute = new YCommandAttribute("get", attribute);
-                        Command getter = CreateFieldCommand(field, getterAttribute, FieldValueCommandType.get);
-
-                        if (isToggle)
-                            getter.HideInHelp = true;
-
-                        RegisterCommand(getter);
+                        RegisterCommand(toggle);
+                        RegisterCommand(toggleSet);
                     }
                 }
+                else
+                {
+                    if (!mi.IsInitOnly)
+                    {
+                        YCommandAttribute setterAttribute = new YCommandAttribute("set", attribute);
+                        RegisterCommand(CreateFieldCommand(mi, setterAttribute, FieldValueCommandType.set));
+                    }
+                }
+
+                YCommandAttribute getterAttribute = new YCommandAttribute("get", attribute);
+                Command getter = CreateFieldCommand(mi, getterAttribute, FieldValueCommandType.get);
+
+                if (isToggle)
+                    getter.HideInHelp = true;
+
+                RegisterCommand(getter);
             }
 
             alphabeticalCommands = Commands

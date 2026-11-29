@@ -43,6 +43,7 @@ namespace YShared
 
         [Tooltip("The following attributes are cached on building the game.")]
         public List<string> CacheMethodsWithAttributes;
+        public List<string> CacheTypesDerivedFrom = new List<string>();
     }
 
 }
