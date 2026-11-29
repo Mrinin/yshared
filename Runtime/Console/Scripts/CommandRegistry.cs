@@ -38,6 +38,8 @@ namespace YShared.Console
             Root.Clear();
             Commands.Clear();
             parserRegistry.Clear();
+
+            MethodInfo[] info = MethodFinder.MethodFinder.FindMethodsWithAttribute<YCommandAttribute>();
             
 #if USE_EDITOR_OPTIMIZED_COMMANDS && UNITY_EDITOR
             foreach (Type type in UnityEditor.TypeCache.GetTypesDerivedFrom(typeof(YCmdParser<>)))
@@ -64,16 +66,6 @@ namespace YShared.Console
 
                     current = current.BaseType;
                 }
-            }
-
-            foreach (MethodInfo method in UnityEditor.TypeCache.GetMethodsWithAttribute<YCommandAttribute>())
-            {
-                var attribute = method.GetCustomAttribute<YCommandAttribute>();
-
-                if (attribute == null)
-                    continue;
-
-                RegisterCommand(CreateMethodCommand(method, attribute));
             }
 #else
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -106,28 +98,20 @@ namespace YShared.Console
             }
 #endif
 
+            foreach (MethodInfo method in info)
+            {
+                var attribute = method.GetCustomAttribute<YCommandAttribute>();
+
+                if (attribute == null)
+                    continue;
+
+                RegisterCommand(CreateMethodCommand(method, attribute));
+            }
+
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
                 foreach (Type type in GetTypesSafe(assembly))
                 {
-#if !(USE_EDITOR_OPTIMIZED_COMMANDS && UNITY_EDITOR)
-                    foreach (MethodInfo method in type.GetMethods(
-                        BindingFlags.Public |
-                        BindingFlags.NonPublic |
-                        BindingFlags.Instance |
-                        BindingFlags.Static |
-                        BindingFlags.DeclaredOnly
-                        ))
-                    {
-                        var attribute = method.GetCustomAttribute<YCommandAttribute>();
-
-                        if (attribute == null)
-                            continue;
-
-                        RegisterCommand(CreateMethodCommand(method, attribute));
-                    }
-#endif
-
                     foreach (PropertyInfo property in type.GetProperties(
                         BindingFlags.Public |
                         BindingFlags.NonPublic |

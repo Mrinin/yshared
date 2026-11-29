@@ -477,6 +477,8 @@ namespace YShared.Console
         {
             currentSuggestions = autocompleteCommands
                 .Where(c => c.Word.Contains(beginning, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(c => c.Word.StartsWith(beginning, StringComparison.OrdinalIgnoreCase))
+                .ThenBy(c => c.Word.Length)
                 .ToList();
 
             if (currentSuggestions.Count == 0)
