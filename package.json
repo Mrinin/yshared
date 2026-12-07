@@ -1,6 +1,6 @@
 {
   "name": "com.mrinin.yshared",
-  "version": "1.1.24",
+  "version": "1.2.0",
   "displayName": "Shared Utilites",
   "description": "Includes: Console, TimerHandler, Singleton, Math, Random Functions, MethodFinder",
   "unity": "6000.2",
